@@ -1,0 +1,591 @@
+---
+aside: false
+---
+{% raw %}
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>STOMP WebSocket 测试工具</title>
+    <link rel="stylesheet" href="https://unpkg.com/element-ui@2.15.13/lib/theme-chalk/index.css">
+    <style>
+        body {
+            font-family: 'Helvetica Neue', Helvetica, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Arial, sans-serif;
+            background-color: #f5f7fa;
+            margin: 0;
+            padding: 20px;
+        }
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+        .el-card {
+            margin-bottom: 20px;
+        }
+        .message-area {
+            height: 400px;
+            overflow-y: auto;
+            background-color: #1e1e1e;
+            color: #d4d4d4;
+            padding: 15px;
+            font-family: 'Consolas', 'Monaco', monospace;
+            font-size: 13px;
+            border-radius: 4px;
+        }
+        .message-item {
+            margin-bottom: 8px;
+            padding: 6px 10px;
+            border-radius: 4px;
+            word-break: break-all;
+        }
+        .message-sent {
+            background-color: #094771;
+            border-left: 3px solid #007acc;
+        }
+        .message-received {
+            background-color: #2d5f2d;
+            border-left: 3px solid #4ec9b0;
+        }
+        .message-system {
+            background-color: #3c3c3c;
+            border-left: 3px solid #808080;
+            color: #cccccc;
+        }
+        .message-header {
+            font-size: 11px;
+            color: #888;
+            margin-bottom: 4px;
+        }
+        .message-content {
+            white-space: pre-wrap;
+        }
+        .subscription-tag {
+            margin-right: 5px;
+        }
+        .connection-info {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+        }
+        .status-connected {
+            background-color: #67c23a;
+        }
+        .status-disconnected {
+            background-color: #909399;
+        }
+        .el-tag {
+            margin-right: 5px;
+            margin-bottom: 5px;
+        }
+        .header-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+        .header-key {
+            width: 150px;
+        }
+        .header-value {
+            flex: 1;
+        }
+    </style>
+</head>
+<body>
+    <div id="app" class="container">
+        <el-row :gutter="20">
+            <el-col :span="24">
+                <h1 style="text-align: center; color: #409eff;">STOMP WebSocket 测试工具</h1>
+            </el-col>
+        </el-row>
+
+        <el-row :gutter="20">
+            <el-col :span="12">
+                <el-card class="box-card">
+                    <div slot="header">
+                        <span><i class="el-icon-connection"></i> 连接配置</span>
+                    </div>
+                    <el-form :model="config" label-width="120px" size="small">
+                        <el-form-item label="协议">
+                            <el-select v-model="config.protocol" placeholder="请选择协议">
+                                <el-option label="SockJS" value="sockjs"></el-option>
+                                <el-option label="WebSocket" value="ws"></el-option>
+                            </el-select>
+                        </el-form-item>
+                        <el-form-item label="服务器地址">
+                            <el-input v-model="config.host" placeholder="localhost"></el-input>
+                        </el-form-item>
+                        <el-form-item label="端口">
+                            <el-input v-model="config.port" placeholder="8080"></el-input>
+                        </el-form-item>
+                        <el-form-item label="WebSocket 端点">
+                            <el-input v-model="config.endpoint" placeholder="/portfolio"></el-input>
+                        </el-form-item>
+                        <el-form-item label="用户名（可选）">
+                            <el-input v-model="config.username"></el-input>
+                        </el-form-item>
+                        <el-form-item label="密码（可选）">
+                            <el-input v-model="config.password" show-password></el-input>
+                        </el-form-item>
+                        <el-form-item>
+                            <el-button type="success" @click="connect" :disabled="connected" icon="el-icon-link">
+                                {{ connected ? '已连接' : '连接' }}
+                            </el-button>
+                            <el-button type="danger" @click="disconnect" :disabled="!connected" icon="el-icon-close">
+                                断开
+                            </el-button>
+                            <el-button type="warning" @click="clearMessages" icon="el-icon-delete">
+                                清空消息
+                            </el-button>
+                        </el-form-item>
+                    </el-form>
+                </el-card>
+
+                <el-card class="box-card">
+                    <div slot="header">
+                        <span><i class="el-icon-document-copy"></i> 订阅管理</span>
+                    </div>
+                    <el-form :model="subscribeForm" label-width="100px" size="small">
+                        <el-form-item label="订阅地址">
+                            <el-input v-model="subscribeForm.destination" placeholder="/topic/test" clearable></el-input>
+                        </el-form-item>
+                        <el-form-item label="Headers">
+                            <div v-for="(header, index) in subscribeForm.headers" :key="index" class="header-row">
+                                <el-input v-model="header.key" placeholder="Header 名称" class="header-key"></el-input>
+                                <el-input v-model="header.value" placeholder="Header 值" class="header-value"></el-input>
+                                <el-button type="danger" icon="el-icon-delete" circle @click="removeSubscribeHeader(index)" size="mini"></el-button>
+                            </div>
+                            <el-button type="text" @click="addSubscribeHeader" size="small">+ 添加 Header</el-button>
+                        </el-form-item>
+                        <el-form-item>
+                            <el-button type="success" @click="subscribe" :disabled="!connected" icon="el-icon-plus">
+                                订阅
+                            </el-button>
+                        </el-form-item>
+                    </el-form>
+                    <el-divider></el-divider>
+                    <div v-if="subscriptions.length > 0">
+                        <span style="font-weight: bold;">当前订阅：</span>
+                        <div style="margin-top: 10px;">
+                            <el-tag
+                                v-for="sub in subscriptions"
+                                :key="sub.id"
+                                type="success"
+                                closable
+                                @close="unsubscribe(sub.id)"
+                                class="subscription-tag">
+                                {{ sub.destination }}
+                            </el-tag>
+                        </div>
+                    </div>
+                    <div v-else style="color: #909399; margin-top: 10px;">
+                        暂无订阅
+                    </div>
+                </el-card>
+            </el-col>
+
+            <el-col :span="12">
+                <el-card class="box-card">
+                    <div slot="header">
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <span><i class="el-icon-chat-line-round"></i> 消息日志</span>
+                            <div class="connection-info">
+                                <span class="status-dot" :class="connected ? 'status-connected' : 'status-disconnected'"></span>
+                                <span>{{ connected ? '已连接' : '未连接' }}</span>
+                                <span v-if="connected && config.username"> | 用户: {{ config.username }}</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="message-area" ref="messageArea">
+                        <div v-for="(msg, index) in messages" :key="index" class="message-item" :class="'message-' + msg.type">
+                            <div class="message-header">
+                                {{ msg.timestamp }} | {{ msg.type === 'sent' ? '发送' : (msg.type === 'received' ? '接收' : '系统') }}
+                                <span v-if="msg.destination"> → {{ msg.destination }}</span>
+                            </div>
+                            <div class="message-content">{{ msg.content }}</div>
+                        </div>
+                        <div v-if="messages.length === 0" style="text-align: center; color: #666; padding: 20px;">
+                            暂无消息
+                        </div>
+                    </div>
+                </el-card>
+
+                <el-card class="box-card">
+                    <div slot="header">
+                        <span><i class="el-icon-s-promotion"></i> 发送消息</span>
+                    </div>
+                    <el-form :model="sendForm" label-width="100px" size="small">
+                        <el-form-item label="前缀">
+                            <el-radio-group v-model="sendForm.prefix">
+                                <el-radio-button label="/app">/app</el-radio-button>
+                                <el-radio-button label="/topic">/topic</el-radio-button>
+                                <el-radio-button label="/user">/user</el-radio-button>
+                                <el-radio-button label="">无</el-radio-button>
+                            </el-radio-group>
+                        </el-form-item>
+                        <el-form-item label="目标地址">
+                            <el-input v-model="sendForm.destination" :placeholder="sendForm.prefix ? 'test' : '/app/test'" clearable>
+                                <template slot="prepend" v-if="sendForm.prefix">{{ sendForm.prefix }}/</template>
+                            </el-input>
+                        </el-form-item>
+                        <el-form-item label="消息类型">
+                            <el-radio-group v-model="sendForm.messageType">
+                                <el-radio label="text">文本</el-radio>
+                                <el-radio label="json">JSON</el-radio>
+                            </el-radio-group>
+                        </el-form-item>
+                        <el-form-item label="消息内容">
+                            <el-input
+                                v-if="sendForm.messageType === 'text'"
+                                v-model="sendForm.body"
+                                type="textarea"
+                                :rows="4"
+                                placeholder="请输入消息内容">
+                            </el-input>
+                            <el-input
+                                v-else
+                                v-model="sendForm.body"
+                                type="textarea"
+                                :rows="4"
+                                placeholder='{"key": "value"}'>
+                            </el-input>
+                        </el-form-item>
+                        <el-form-item label="Headers">
+                            <div v-for="(header, index) in sendForm.headers" :key="index" class="header-row">
+                                <el-input v-model="header.key" placeholder="Header 名称" class="header-key"></el-input>
+                                <el-input v-model="header.value" placeholder="Header 值" class="header-value"></el-input>
+                                <el-button type="danger" icon="el-icon-delete" circle @click="removeHeader(index)" size="mini"></el-button>
+                            </div>
+                            <el-button type="text" @click="addHeader" size="small">+ 添加 Header</el-button>
+                        </el-form-item>
+                        <el-form-item>
+                            <el-button type="primary" @click="sendMessage" :disabled="!connected" icon="el-icon-s-promotion">
+                                发送
+                            </el-button>
+                        </el-form-item>
+                    </el-form>
+                </el-card>
+            </el-col>
+        </el-row>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/vue@2.6.14/dist/vue.js"></script>
+    <script src="https://unpkg.com/element-ui@2.15.13/lib/index.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/webstomp-client@1/dist/webstomp.min.js"></script>
+
+    <script>
+        new Vue({
+            el: '#app',
+            data: {
+                config: {
+                    protocol: 'sockjs',
+                    host: 'localhost',
+                    port: '7070',
+                    endpoint: '/spring-websocket-portfolio/portfolio',
+                    username: '',
+                    password: ''
+                },
+                sendForm: {
+                    destination: 'test',
+                    messageType: 'text',
+                    body: '',
+                    headers: [],
+                    prefix: '/app'
+                },
+                subscribeForm: {
+                    destination: '/topic/test',
+                    headers: []
+                },
+                connected: false,
+                stompClient: null,
+                socket: null,
+                subscriptions: [],
+                subscriptionIdCounter: 0,
+                messages: []
+            },
+            watch: {
+                config: {
+                    deep: true,
+                    handler() {
+                        this.saveConfig();
+                    }
+                },
+                sendForm: {
+                    deep: true,
+                    handler() {
+                        this.saveConfig();
+                    }
+                },
+                subscribeForm: {
+                    deep: true,
+                    handler() {
+                        this.saveConfig();
+                    }
+                }
+            },
+            methods: {
+                getWebSocketUrl() {
+                    const protocol = this.config.protocol === 'ws' ? 'ws' : 'http';
+                    const wsProtocol = this.config.protocol === 'ws' ? '' : '';
+                    const baseUrl = `${protocol}://${this.config.host}:${this.config.port}`;
+                    return `${baseUrl}${this.config.endpoint}`;
+                },
+
+                connect() {
+                    if (!this.config.host || !this.config.port || !this.config.endpoint) {
+                        this.$message.error('请填写完整的连接信息');
+                        return;
+                    }
+
+                    const url = this.getWebSocketUrl();
+                    this.addSystemMessage(`正在连接: ${url}`);
+
+                    if (this.config.protocol === 'sockjs') {
+                        this.socket = new SockJS(url);
+                    } else {
+                        this.socket = new WebSocket(url);
+                    }
+
+                    this.stompClient = webstomp.over(this.socket);
+
+                    const connectHeaders = {};
+                    if (this.config.username) {
+                        connectHeaders.login = this.config.username;
+                    }
+                    if (this.config.password) {
+                        connectHeaders.passcode = this.config.password;
+                    }
+
+                    this.stompClient.connect(
+                        connectHeaders,
+                        (frame) => {
+                            this.connected = true;
+                            this.addSystemMessage(`连接成功! 用户: ${frame.headers['user-name'] || '匿名'}`);
+                            this.$message.success('连接成功');
+                        },
+                        (error) => {
+                            this.connected = false;
+                            this.addSystemMessage(`连接失败: ${error}`);
+                            this.$message.error('连接失败: ' + error);
+                        }
+                    );
+                },
+
+                disconnect() {
+                    if (this.stompClient) {
+                        this.subscriptions.forEach(sub => {
+                            if (sub.stompSub) {
+                                sub.stompSub.unsubscribe();
+                            }
+                        });
+                        this.subscriptions = [];
+
+                        this.stompClient.disconnect(() => {
+                            this.connected = false;
+                            this.addSystemMessage('已断开连接');
+                            this.$message.info('已断开连接');
+                        });
+                    }
+                },
+
+                sendMessage() {
+                    if (!this.connected) {
+                        this.$message.warning('请先连接');
+                        return;
+                    }
+
+                    let destination;
+                    if (this.sendForm.prefix) {
+                        destination = this.sendForm.prefix + (this.sendForm.destination.startsWith('/') ? this.sendForm.destination : '/' + this.sendForm.destination);
+                    } else {
+                        destination = this.sendForm.destination.startsWith('/') ? this.sendForm.destination : '/' + this.sendForm.destination;
+                    }
+                    let body = this.sendForm.body;
+
+                    if (this.sendForm.messageType === 'json') {
+                        try {
+                            body = JSON.stringify(JSON.parse(this.sendForm.body), null, 2);
+                        } catch (e) {
+                            this.$message.error('JSON 格式不正确');
+                            return;
+                        }
+                    }
+
+                    const headers = {};
+                    this.sendForm.headers.forEach(h => {
+                        if (h.key && h.value) {
+                            headers[h.key] = h.value;
+                        }
+                    });
+
+                    this.stompClient.send(destination, body, headers);
+                    this.addSentMessage(destination, body, headers);
+                    this.$message.success('消息已发送');
+                },
+
+                subscribe() {
+                    if (!this.connected) {
+                        this.$message.warning('请先连接');
+                        return;
+                    }
+
+                    const destination = this.subscribeForm.destination;
+                    if (!destination) {
+                        this.$message.error('请填写订阅地址');
+                        return;
+                    }
+
+                    const headers = {};
+                    this.subscribeForm.headers.forEach(h => {
+                        if (h.key && h.value) {
+                            headers[h.key] = h.value;
+                        }
+                    });
+
+                    const id = ++this.subscriptionIdCounter;
+                    const stompSub = this.stompClient.subscribe(destination, (message) => {
+                        let body = message.body;
+                        try {
+                            body = JSON.stringify(JSON.parse(message.body), null, 2);
+                        } catch (e) {
+                        }
+                        this.addReceivedMessage(message.headers, destination, body);
+                    }, headers);
+
+                    this.subscriptions.push({
+                        id: id,
+                        destination: destination,
+                        stompSub: stompSub
+                    });
+
+                    this.addSystemMessage(`已订阅: ${destination}`);
+                    this.$message.success('订阅成功');
+                },
+
+                unsubscribe(id) {
+                    const sub = this.subscriptions.find(s => s.id === id);
+                    if (sub) {
+                        sub.stompSub.unsubscribe();
+                        this.subscriptions = this.subscriptions.filter(s => s.id !== id);
+                        this.addSystemMessage(`已取消订阅: ${sub.destination}`);
+                    }
+                },
+
+                addHeader() {
+                    this.sendForm.headers.push({ key: '', value: '' });
+                },
+
+                removeHeader(index) {
+                    this.sendForm.headers.splice(index, 1);
+                },
+
+                addSubscribeHeader() {
+                    this.subscribeForm.headers.push({ key: '', value: '' });
+                },
+
+                removeSubscribeHeader(index) {
+                    this.subscribeForm.headers.splice(index, 1);
+                },
+
+                addSystemMessage(content) {
+                    this.messages.push({
+                        type: 'system',
+                        content: content,
+                        timestamp: this.getCurrentTime()
+                    });
+                    this.scrollToBottom();
+                },
+
+                addSentMessage(destination, body, headers) {
+                    let headerStr = '';
+                    if (Object.keys(headers).length > 0) {
+                        headerStr = '\nHeaders: ' + JSON.stringify(headers, null, 2);
+                    }
+                    this.messages.push({
+                        type: 'sent',
+                        destination: destination,
+                        content: body + headerStr,
+                        timestamp: this.getCurrentTime()
+                    });
+                    this.scrollToBottom();
+                },
+
+                addReceivedMessage(headers, destination, body) {
+                    let headerStr = '';
+                    if (headers && Object.keys(headers).length > 0) {
+                        headerStr = '\nHeaders: ' + JSON.stringify(headers, null, 2);
+                    }
+                    this.messages.push({
+                        type: 'received',
+                        destination: destination,
+                        content: body + headerStr,
+                        timestamp: this.getCurrentTime()
+                    });
+                    this.scrollToBottom();
+                },
+
+                clearMessages() {
+                    this.messages = [];
+                },
+
+                getCurrentTime() {
+                    const now = new Date();
+                    return now.toLocaleTimeString('zh-CN', { hour12: false }) + '.' + now.getMilliseconds();
+                },
+
+                scrollToBottom() {
+                    this.$nextTick(() => {
+                        const area = this.$refs.messageArea;
+                        if (area) {
+                            area.scrollTop = area.scrollHeight;
+                        }
+                    });
+                },
+
+                saveConfig() {
+                    const configData = {
+                        config: this.config,
+                        sendForm: this.sendForm,
+                        subscribeForm: this.subscribeForm
+                    };
+                    localStorage.setItem('stomp-tool-config', JSON.stringify(configData));
+                },
+
+                loadConfig() {
+                    const savedConfig = localStorage.getItem('stomp-tool-config');
+                    if (savedConfig) {
+                        try {
+                            const data = JSON.parse(savedConfig);
+                            if (data.config) {
+                                Object.assign(this.config, data.config);
+                            }
+                            if (data.sendForm) {
+                                Object.assign(this.sendForm, data.sendForm);
+                            }
+                            if (data.subscribeForm) {
+                                Object.assign(this.subscribeForm, data.subscribeForm);
+                            }
+                        } catch (e) {
+                            console.error('Failed to load config:', e);
+                        }
+                    }
+                }
+            },
+            mounted() {
+                this.loadConfig();
+                this.addSystemMessage('STOMP 测试工具已就绪，请配置连接信息并连接服务器');
+            }
+        });
+    </script>
+</body>
+</html>
+
+{% endraw %}
